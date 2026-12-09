@@ -222,6 +222,9 @@ function initApp() {
     saveLayoutsToLocalStorageSilently();
   }
 
+  // Recalculate page numbers so Front Page starts at 1 and Jackets follow Back Page
+  recalculatePageNumbers();
+
   // Set up initial deep-clone snapshot in history stack
   state.history = [clonePages(state.pages)];
   state.historyIndex = 0;
@@ -361,6 +364,7 @@ function switchActiveLayout(newLayoutId) {
   
   state.activeLayoutId = targetLayout.id;
   state.pages = clonePages(targetLayout.pages);
+  recalculatePageNumbers();
   
   // Wipes history stack relative to old file layouts
   state.history = [clonePages(state.pages)];
@@ -793,6 +797,9 @@ function renderAllLayouts() {
 
   if (!grid) return;
 
+  // Sync page numbers (Front Page starts at P1, Jackets follow Back Page)
+  recalculatePageNumbers();
+
   // Sync Thumbnail View mode classes & buttons
   updateThumbnailViewUI();
 
@@ -973,10 +980,13 @@ function renderAllLayouts() {
         else if (ad.category === 'finance') { catColor = '#4f46e5'; catText = 'B2B'; }
         else if (ad.category === 'special') { catColor = '#9333ea'; catText = ad.customCategoryName || 'Others'; }
 
-        let pageOptions = state.pages.map(p => {
-          if (p.id === page.id) return '';
-          return `<option value="${p.id}">Page ${p.pageNumber}</option>`;
-        }).join('');
+        let pageOptions = [...state.pages]
+          .sort((a, b) => a.pageNumber - b.pageNumber)
+          .map(p => {
+            if (p.id === page.id) return '';
+            const posSuffix = p.position && p.position !== 'LEFT' && p.position !== 'RIGHT' ? ` (${p.position})` : '';
+            return `<option value="${p.id}">Page ${p.pageNumber}${posSuffix}</option>`;
+          }).join('');
 
         let badgeHtml = '';
         if (ad.isMasthead) {
@@ -1593,12 +1603,57 @@ function buildEmptySpaceSVG(page, scaleX, scaleY, isInteractive = false) {
   `;
 }
 
+function isJacketPosition(pos) {
+  return typeof pos === 'string' && pos.startsWith('Jacket ');
+}
+
+function recalculatePageNumbers(pages = state.pages) {
+  if (!Array.isArray(pages) || pages.length === 0) return;
+
+  const nonJacketPages = pages.filter(p => !isJacketPosition(p.position));
+  const jacketPages = pages.filter(p => isJacketPosition(p.position));
+
+  const frontIdx = nonJacketPages.findIndex(p => p.position === 'Front Page');
+  let orderedNonJackets;
+  if (frontIdx !== -1) {
+    const rotated = [
+      ...nonJacketPages.slice(frontIdx),
+      ...nonJacketPages.slice(0, frontIdx)
+    ];
+    const mainWithoutBack = rotated.filter(p => p.position !== 'Back Page');
+    const backPages = rotated.filter(p => p.position === 'Back Page');
+    orderedNonJackets = [...mainWithoutBack, ...backPages];
+  } else {
+    const mainWithoutBack = nonJacketPages.filter(p => p.position !== 'Back Page');
+    const backPages = nonJacketPages.filter(p => p.position === 'Back Page');
+    orderedNonJackets = [...mainWithoutBack, ...backPages];
+  }
+
+  const jacketOrder = {
+    'Jacket 1 FP': 1,
+    'Jacket 1 BK': 2,
+    'Jacket 2 FP': 3,
+    'Jacket 2 BK': 4
+  };
+  const orderedJackets = jacketPages
+    .map((p, idx) => ({ p, idx }))
+    .sort((a, b) => {
+      const rankA = jacketOrder[a.p.position] || 99;
+      const rankB = jacketOrder[b.p.position] || 99;
+      return rankA !== rankB ? rankA - rankB : a.idx - b.idx;
+    })
+    .map(item => item.p);
+
+  [...orderedNonJackets, ...orderedJackets].forEach((page, idx) => {
+    page.pageNumber = idx + 1;
+  });
+}
+
 // Add a new broad sheet page
 function addNewBroadSheetPage() {
-  const newNum = state.pages.length > 0 ? (Math.max(...state.pages.map(p => p.pageNumber)) + 1) : 1;
   const newPage = {
     id: "page-" + Date.now(),
-    pageNumber: newNum,
+    pageNumber: state.pages.length + 1,
     width: 329,
     height: 525,
     comments: "",
@@ -1606,9 +1661,10 @@ function addNewBroadSheetPage() {
   };
 
   state.pages.push(newPage);
+  recalculatePageNumbers();
   commitHistory();
   renderAllLayouts();
-  showToast(`New page ${newNum} added successfully`, "success");
+  showToast(`New page ${newPage.pageNumber} added successfully`, "success");
 }
 
 // Duplicate a page (and clone all ads inside)
@@ -1617,7 +1673,7 @@ function duplicatePageLayout(pageId) {
   if (index === -1) return;
 
   const originalPage = state.pages[index];
-  const newNum = Math.max(...state.pages.map(p => p.pageNumber)) + 1;
+  const oldOrigNum = originalPage.pageNumber;
   
   // Custom deep clone ads with new unique ids
   const clonedAds = originalPage.ads.map(ad => ({
@@ -1627,7 +1683,7 @@ function duplicatePageLayout(pageId) {
 
   const newPage = {
     id: "page-" + Date.now(),
-    pageNumber: newNum,
+    pageNumber: state.pages.length + 1,
     position: originalPage.position,
     width: originalPage.width || 329,
     height: originalPage.height || 525,
@@ -1636,9 +1692,10 @@ function duplicatePageLayout(pageId) {
   };
 
   state.pages.push(newPage);
+  recalculatePageNumbers();
   commitHistory();
   renderAllLayouts();
-  showToast(`Duplicated Page ${originalPage.pageNumber} as Page ${newNum}`, "success");
+  showToast(`Duplicated Page ${oldOrigNum} as Page ${newPage.pageNumber}`, "success");
 }
 
 // Delete a page configuration permanently (checks safe thresholds)
@@ -1657,10 +1714,8 @@ function deletePageLayout(pageId) {
     () => {
       state.pages = state.pages.filter(p => p.id !== pageId);
       
-      // Regenerate sequential numbers to avoid layout index jumps
-      state.pages.forEach((p, idx) => {
-        p.pageNumber = idx + 1;
-      });
+      // Regenerate page numbers preserving Front Page -> Back Page -> Jackets rule
+      recalculatePageNumbers();
 
       commitHistory();
       renderAllLayouts();
@@ -2127,6 +2182,8 @@ function handlePageSettingsFormSubmit(e) {
   page.comments = comments;
   page.adRatio = adRatio;
   page.editRatio = editRatio;
+
+  recalculatePageNumbers();
 
   closePageSettings();
   commitHistory();
