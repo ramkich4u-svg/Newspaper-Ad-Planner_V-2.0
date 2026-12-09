@@ -110,6 +110,7 @@ let contextTargetAdId = null;
 // Touch hold (long press) for mobile/tablet support
 let touchHoldTimer = null;
 let touchHoldActive = false;
+let suppressNextPageOpen = false;
 
 // Expose key handlers globally since index.html executes them inline from templates within an ES module scope
 window.openPageEditor = openPageEditor;
@@ -894,6 +895,7 @@ function renderAllLayouts() {
       ? "group bg-white border border-slate-200/80 rounded-lg overflow-hidden p-2 flex flex-col shadow-xs hover:shadow-md hover:border-blue-500/30 transition-all text-xs" 
       : "group bg-white border border-slate-200/80 rounded-xl overflow-hidden p-4 flex flex-col shadow-sm hover:shadow-md hover:border-blue-500/30 transition-all";
     pageCard.id = "flatplan-card-" + page.id;
+    pageCard.dataset.pageId = page.id;
 
     const pageW = page.width || 329;
     const pageH = page.height || 525;
@@ -1090,6 +1092,9 @@ function renderAllLayouts() {
         <!-- Card Title -->
         <div class="flex items-center justify-between mb-1.5 min-w-0">
           <div class="flex items-center gap-1 min-w-0 flex-1">
+            <span data-page-drag-handle="true" class="text-slate-400 hover:text-blue-600 cursor-grab active:cursor-grabbing flex-shrink-0 p-0.5 -ml-0.5 rounded hover:bg-slate-100 transition-colors" title="Hold &amp; drag to move page">
+              <svg class="w-3 h-3 pointer-events-none" viewBox="0 0 16 16" fill="currentColor"><circle cx="5.5" cy="3.5" r="1.2"/><circle cx="10.5" cy="3.5" r="1.2"/><circle cx="5.5" cy="8" r="1.2"/><circle cx="10.5" cy="8" r="1.2"/><circle cx="5.5" cy="12.5" r="1.2"/><circle cx="10.5" cy="12.5" r="1.2"/></svg>
+            </span>
             <span class="text-[11px] font-bold text-slate-800 tracking-tight uppercase truncate">P${page.pageNumber}</span>
             <span class="text-[8px] font-bold px-1 py-0.2 rounded shadow-2xs truncate ${posBadgeClass}">${pagePosition}</span>
           </div>
@@ -1151,6 +1156,9 @@ function renderAllLayouts() {
         <!-- Card Title -->
         <div class="flex items-center justify-between mb-2">
           <div class="flex items-center gap-1.5">
+            <span data-page-drag-handle="true" class="text-slate-400 hover:text-blue-600 cursor-grab active:cursor-grabbing flex-shrink-0 p-0.5 -ml-1 rounded hover:bg-slate-100 transition-colors" title="Hold &amp; drag to move page">
+              <svg class="w-3.5 h-3.5 pointer-events-none" viewBox="0 0 16 16" fill="currentColor"><circle cx="5.5" cy="3.5" r="1.2"/><circle cx="10.5" cy="3.5" r="1.2"/><circle cx="5.5" cy="8" r="1.2"/><circle cx="10.5" cy="8" r="1.2"/><circle cx="5.5" cy="12.5" r="1.2"/><circle cx="10.5" cy="12.5" r="1.2"/></svg>
+            </span>
             <span class="text-xs font-bold text-slate-800 tracking-tight uppercase">Page ${page.pageNumber}</span>
             <span class="text-[9px] font-bold px-1.5 py-0.5 rounded shadow-xs ${posBadgeClass}">${pagePosition}</span>
           </div>
@@ -1759,6 +1767,7 @@ function triggerResetAll() {
 
 // Open Modal edit workspace for pageId
 function openPageEditor(pageId) {
+  if (suppressNextPageOpen) return;
   const page = state.pages.find(p => p.id === pageId);
   if (!page) return;
 
@@ -2108,6 +2117,8 @@ function openPageSettings(pageId) {
   }
 
   modal.classList.remove('hidden');
+  const pageScrollBody = document.getElementById('page-settings-scroll-body');
+  if (pageScrollBody) pageScrollBody.scrollTop = 0;
 }
 
 // Close Page Settings modal
@@ -3213,6 +3224,8 @@ function triggerEmptySpaceClickForm(mmX, mmY) {
   // Display configurations modal form
   const modal = document.getElementById('ad-form-modal');
   modal.classList.remove('hidden');
+  const adScrollBody = document.getElementById('ad-modal-scroll-body');
+  if (adScrollBody) adScrollBody.scrollTop = 0;
   document.getElementById('form-client-name').focus();
 }
 
@@ -3251,6 +3264,8 @@ function loadFormAdConfigure(adId) {
 
   const modal = document.getElementById('ad-form-modal');
   modal.classList.remove('hidden');
+  const adScrollBody = document.getElementById('ad-modal-scroll-body');
+  if (adScrollBody) adScrollBody.scrollTop = 0;
 }
 
 // Helpers category highlight radios selector
@@ -3730,6 +3745,9 @@ function setupEventListeners() {
 
   // Visual grid clicks listens (click empty grids suggest drop coordinates)
   setupPageEmptyClickListener();
+
+  // Setup flatplan page card mouse-hold drag-and-drop reordering
+  setupPageCardDragAndDrop();
 
   // Setup contextual click elements events
   setupContextHandlers();
@@ -4516,6 +4534,345 @@ function triggerDirectSwap(adId) {
       applyPageLayoutMutations(page);
       showToast(`Positions swapped between "${currentAd.client}" and "${targetAd.client}"!`, "success");
     }
+  });
+}
+
+// =========================================================================
+// FLATPLAN PAGE CARD MOUSE-HOLD DRAG & DROP REORDERING
+// =========================================================================
+
+function setupPageCardDragAndDrop() {
+  const grid = document.getElementById('pages-grid');
+  if (!grid) return;
+
+  let dragState = null;
+
+  function stopAutoScroll() {
+    if (dragState && dragState.scrollRafId) {
+      cancelAnimationFrame(dragState.scrollRafId);
+      dragState.scrollRafId = null;
+    }
+  }
+
+  function stepAutoScroll() {
+    if (!dragState || !dragState.active) {
+      stopAutoScroll();
+      return;
+    }
+
+    const edgeThreshold = 70;
+    const maxSpeed = 14;
+    const vh = window.innerHeight;
+    let deltaY = 0;
+
+    if (dragState.currentY < edgeThreshold) {
+      deltaY = -Math.ceil(((edgeThreshold - dragState.currentY) / edgeThreshold) * maxSpeed);
+    } else if (dragState.currentY > vh - edgeThreshold) {
+      deltaY = Math.ceil(((dragState.currentY - (vh - edgeThreshold)) / edgeThreshold) * maxSpeed);
+    }
+
+    if (deltaY !== 0) {
+      window.scrollBy(0, deltaY);
+      updateTargetSlot(dragState.currentX, dragState.currentY);
+    }
+
+    dragState.scrollRafId = requestAnimationFrame(stepAutoScroll);
+  }
+
+  function updateTargetSlot(clientX, clientY) {
+    if (!dragState || !dragState.active) return;
+
+    const cards = Array.from(grid.children).filter(el => el.dataset && el.dataset.pageId);
+    const placeholderIdx = cards.indexOf(dragState.card);
+    if (placeholderIdx === -1) return;
+
+    const isSmall = state.thumbnailView === 'small';
+    const padX = isSmall ? 4 : 10;
+    const padY = isSmall ? 4 : 10;
+
+    let targetCard = null;
+    let targetIdx = -1;
+
+    for (let i = 0; i < cards.length; i++) {
+      const candidate = cards[i];
+      if (candidate === dragState.card) continue;
+      const r = candidate.getBoundingClientRect();
+      if (
+        clientX >= r.left - padX &&
+        clientX <= r.right + padX &&
+        clientY >= r.top - padY &&
+        clientY <= r.bottom + padY
+      ) {
+        targetCard = candidate;
+        targetIdx = i;
+        break;
+      }
+    }
+
+    if (targetCard) {
+      if (placeholderIdx < targetIdx) {
+        grid.insertBefore(dragState.card, targetCard.nextSibling);
+      } else {
+        grid.insertBefore(dragState.card, targetCard);
+      }
+      return;
+    }
+
+    // Handle dragging into empty trailing space on the last row
+    const lastCard = cards[cards.length - 1];
+    if (lastCard && lastCard !== dragState.card) {
+      const lastRect = lastCard.getBoundingClientRect();
+      if (clientY >= lastRect.top - padY && clientX > lastRect.right + padX) {
+        grid.appendChild(dragState.card);
+      }
+    }
+  }
+
+  function activateDrag() {
+    if (!dragState || dragState.active) return;
+
+    if (dragState.holdTimer) {
+      clearTimeout(dragState.holdTimer);
+      dragState.holdTimer = null;
+    }
+
+    dragState.active = true;
+    suppressNextPageOpen = true;
+
+    if (window.getSelection) {
+      const sel = window.getSelection();
+      if (sel) sel.removeAllRanges();
+    }
+
+    const rect = dragState.card.getBoundingClientRect();
+    dragState.offsetX = dragState.currentX - rect.left;
+    dragState.offsetY = dragState.currentY - rect.top;
+
+    // Create floating clone following cursor
+    const ghostEl = dragState.card.cloneNode(true);
+    ghostEl.removeAttribute('id');
+    ghostEl.style.position = 'fixed';
+    ghostEl.style.left = `${rect.left}px`;
+    ghostEl.style.top = `${rect.top}px`;
+    ghostEl.style.width = `${rect.width}px`;
+    ghostEl.style.height = `${rect.height}px`;
+    ghostEl.style.margin = '0';
+    ghostEl.style.zIndex = '9999';
+    ghostEl.style.pointerEvents = 'none';
+    ghostEl.style.boxShadow = '0 22px 45px -10px rgba(15, 23, 42, 0.28)';
+    ghostEl.style.transform = 'scale(1.03)';
+    ghostEl.style.transition = 'transform 120ms ease, box-shadow 120ms ease';
+    ghostEl.classList.add('ring-2', 'ring-blue-500', 'bg-white');
+    document.body.appendChild(ghostEl);
+    dragState.ghostEl = ghostEl;
+
+    // Style original grid slot as dashed drop target placeholder
+    dragState.card.style.minHeight = `${rect.height}px`;
+    dragState.card.classList.add('ring-2', 'ring-blue-500', 'bg-blue-50/60', 'opacity-35');
+    dragState.card.style.borderStyle = 'dashed';
+
+    grid.classList.add('pointer-events-none');
+    document.body.classList.add('select-none', 'cursor-grabbing');
+
+    dragState.scrollRafId = requestAnimationFrame(stepAutoScroll);
+  }
+
+  function updateDragPosition(clientX, clientY) {
+    if (!dragState) return;
+    dragState.currentX = clientX;
+    dragState.currentY = clientY;
+
+    if (!dragState.active) {
+      const dx = clientX - dragState.startX;
+      const dy = clientY - dragState.startY;
+      const threshold = dragState.isHandle ? 3 : 8;
+      if (Math.hypot(dx, dy) >= threshold) {
+        activateDrag();
+      } else {
+        return;
+      }
+    }
+
+    if (dragState.ghostEl) {
+      dragState.ghostEl.style.left = `${clientX - dragState.offsetX}px`;
+      dragState.ghostEl.style.top = `${clientY - dragState.offsetY}px`;
+    }
+
+    updateTargetSlot(clientX, clientY);
+  }
+
+  function finishDrag(cancelled = false) {
+    if (!dragState) return;
+
+    if (dragState.holdTimer) {
+      clearTimeout(dragState.holdTimer);
+      dragState.holdTimer = null;
+    }
+    stopAutoScroll();
+
+    const wasActive = dragState.active;
+    const movedPageId = dragState.pageId;
+    const originalIds = dragState.originalIds;
+
+    if (dragState.ghostEl && dragState.ghostEl.parentNode) {
+      dragState.ghostEl.parentNode.removeChild(dragState.ghostEl);
+    }
+
+    dragState.card.style.minHeight = '';
+    dragState.card.style.borderStyle = '';
+    dragState.card.classList.remove('ring-2', 'ring-blue-500', 'bg-blue-50/60', 'opacity-35');
+
+    grid.classList.remove('pointer-events-none');
+    document.body.classList.remove('select-none', 'cursor-grabbing');
+
+    dragState = null;
+
+    if (!wasActive) return;
+
+    setTimeout(() => {
+      suppressNextPageOpen = false;
+    }, 120);
+
+    if (cancelled) {
+      renderAllLayouts();
+      return;
+    }
+
+    const newOrderIds = Array.from(grid.children)
+      .map(el => (el.dataset ? el.dataset.pageId : null))
+      .filter(Boolean);
+
+    if (
+      newOrderIds.length === state.pages.length &&
+      newOrderIds.join(',') !== originalIds.join(',')
+    ) {
+      const pageMap = new Map(state.pages.map(p => [p.id, p]));
+      const reordered = newOrderIds.map(id => pageMap.get(id)).filter(Boolean);
+      if (reordered.length === state.pages.length) {
+        state.pages = reordered;
+        recalculatePageNumbers();
+        commitHistory();
+        saveLayoutsToLocalStorageSilently();
+        renderAllLayouts();
+
+        const movedPage = state.pages.find(p => p.id === movedPageId);
+        if (movedPage) {
+          showToast(`Moved page to Page ${movedPage.pageNumber}`, "success");
+        }
+      }
+    }
+  }
+
+  // Mouse hold & move on grid cards
+  grid.addEventListener('mousedown', (e) => {
+    if (e.button !== 0) return;
+    if (state.pages.length < 2) return;
+
+    const targetEl = e.target;
+    if (!targetEl || !(targetEl instanceof Element)) return;
+    if (targetEl.closest('button, select, option, input, textarea, a, label')) return;
+
+    const card = targetEl.closest('#pages-grid > [data-page-id]');
+    if (!card) return;
+
+    const isHandle = Boolean(targetEl.closest('[data-page-drag-handle]'));
+    if (isHandle) {
+      e.preventDefault();
+    }
+
+    dragState = {
+      card,
+      pageId: card.dataset.pageId,
+      startX: e.clientX,
+      startY: e.clientY,
+      currentX: e.clientX,
+      currentY: e.clientY,
+      offsetX: 0,
+      offsetY: 0,
+      isHandle,
+      active: false,
+      ghostEl: null,
+      scrollRafId: null,
+      originalIds: Array.from(grid.children).map(el => el.dataset.pageId).filter(Boolean),
+      holdTimer: null
+    };
+
+    dragState.holdTimer = setTimeout(() => {
+      activateDrag();
+    }, isHandle ? 100 : 210);
+  });
+
+  window.addEventListener('mousemove', (e) => {
+    if (!dragState) return;
+    updateDragPosition(e.clientX, e.clientY);
+  });
+
+  window.addEventListener('mouseup', () => {
+    if (!dragState) return;
+    finishDrag(false);
+  });
+
+  window.addEventListener('blur', () => {
+    if (dragState) finishDrag(true);
+  });
+
+  window.addEventListener('keydown', (e) => {
+    if ((e.key === 'Escape' || e.key === 'Esc') && dragState && dragState.active) {
+      e.preventDefault();
+      finishDrag(true);
+    }
+  });
+
+  // Touch support on grip handle so vertical page scrolling isn't blocked elsewhere
+  grid.addEventListener('touchstart', (e) => {
+    if (state.pages.length < 2 || e.touches.length !== 1) return;
+    const targetEl = e.target;
+    if (!targetEl || !(targetEl instanceof Element)) return;
+
+    const handle = targetEl.closest('[data-page-drag-handle]');
+    if (!handle) return;
+
+    const card = handle.closest('#pages-grid > [data-page-id]');
+    if (!card) return;
+
+    const touch = e.touches[0];
+    e.preventDefault();
+
+    dragState = {
+      card,
+      pageId: card.dataset.pageId,
+      startX: touch.clientX,
+      startY: touch.clientY,
+      currentX: touch.clientX,
+      currentY: touch.clientY,
+      offsetX: 0,
+      offsetY: 0,
+      isHandle: true,
+      active: false,
+      ghostEl: null,
+      scrollRafId: null,
+      originalIds: Array.from(grid.children).map(el => el.dataset.pageId).filter(Boolean),
+      holdTimer: null
+    };
+
+    activateDrag();
+  }, { passive: false });
+
+  window.addEventListener('touchmove', (e) => {
+    if (!dragState || !dragState.active || e.touches.length !== 1) return;
+    e.preventDefault();
+    const touch = e.touches[0];
+    updateDragPosition(touch.clientX, touch.clientY);
+  }, { passive: false });
+
+  window.addEventListener('touchend', () => {
+    if (!dragState) return;
+    finishDrag(false);
+  });
+
+  window.addEventListener('touchcancel', () => {
+    if (!dragState) return;
+    finishDrag(true);
   });
 }
 
