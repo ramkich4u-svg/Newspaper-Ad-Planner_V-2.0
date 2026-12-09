@@ -140,8 +140,12 @@
               </button>
             </div>
           </div>
-          <div class="flex items-center gap-3">
+          <div class="flex items-center gap-2 sm:gap-3 flex-wrap">
             <span class="text-xs text-slate-500 hidden md:inline">Click thumbnail to edit &bull; Hold &amp; drag card to reorder pages</span>
+            <button id="btn-insert-pages" type="button" class="flex items-center gap-1.5 px-3 py-2 bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 font-semibold text-xs rounded shadow-xs transition-all cursor-pointer" title="Insert multiple pages before or after a specific page">
+              <svg class="w-4 h-4 text-blue-600" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 13h6m-3-3v6m5 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"></path></svg>
+              Insert Pages
+            </button>
             <button id="btn-add-page" class="flex items-center gap-2 px-3 py-2 bg-blue-600 hover:bg-blue-700 text-white font-semibold text-xs rounded shadow transition-all cursor-pointer">
               <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4"></path></svg>
               Add New Page
@@ -544,6 +548,59 @@
             </button>
             <button type="submit" id="btn-submit-page-settings" class="flex-1 px-4 py-2.5 bg-blue-600 hover:bg-blue-700 text-white font-semibold rounded-lg text-xs leading-normal transition-colors cursor-pointer text-center shadow shadow-blue-600/10">
               Apply Layout Dimensions
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <!-- Insert Pages Modal -->
+    <div id="insert-pages-modal" class="fixed inset-0 bg-slate-900/60 z-[65] flex items-center justify-center p-4 hidden">
+      <div id="insert-pages-dialog-box" class="bg-white rounded-xl max-w-md w-full max-h-[90vh] flex flex-col border border-slate-200 overflow-hidden shadow-2xl">
+        <div id="insert-pages-drag-header" class="bg-slate-50 border-b border-slate-200 px-5 py-3.5 flex items-center justify-between flex-shrink-0 cursor-move select-none" title="Hold and drag to move window">
+          <div class="flex items-center gap-2 pointer-events-none">
+            <svg class="w-3.5 h-3.5 text-slate-400" viewBox="0 0 16 16" fill="currentColor"><circle cx="5.5" cy="3.5" r="1.2"/><circle cx="10.5" cy="3.5" r="1.2"/><circle cx="5.5" cy="8" r="1.2"/><circle cx="10.5" cy="8" r="1.2"/><circle cx="5.5" cy="12.5" r="1.2"/><circle cx="10.5" cy="12.5" r="1.2"/></svg>
+            <h3 class="text-sm font-bold font-display text-slate-800 uppercase tracking-tight">Insert Pages</h3>
+          </div>
+          <button id="btn-close-insert-pages" type="button" class="text-slate-400 hover:text-slate-600 transition-colors cursor-pointer">
+            <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path></svg>
+          </button>
+        </div>
+
+        <form id="insert-pages-form" class="flex-1 min-h-0 flex flex-col overflow-hidden">
+          <div id="insert-pages-form-body" class="p-5 space-y-4 text-xs overflow-y-auto custom-scrollbar flex-1 min-h-0">
+            <div>
+              <div class="flex items-center justify-between gap-3">
+                <label for="form-insert-page-count" class="font-semibold text-slate-600 uppercase font-mono tracking-wider whitespace-nowrap">How Many Pages *</label>
+                <input type="text" inputmode="numeric" pattern="[0-9]*" id="form-insert-page-count" value="1" class="w-28 bg-slate-50 border border-slate-200 focus:border-blue-500 focus:outline-none rounded px-3 py-2 text-slate-800 font-mono shadow-inner text-center" placeholder="1" required />
+              </div>
+              <p class="text-[10px] text-slate-450 mt-1">Between 1 and 50 pages (329 &times; 525 mm Broad Sheet).</p>
+            </div>
+
+            <div id="insert-target-page-group">
+              <div class="flex items-center gap-2.5">
+                <label for="form-insert-placement" class="font-semibold text-slate-600 uppercase font-mono tracking-wider whitespace-nowrap">Position *</label>
+                <select id="form-insert-placement" class="flex-1 bg-slate-50 border border-slate-200 focus:border-blue-500 focus:outline-none rounded px-3 py-2 text-slate-800 font-mono shadow-inner cursor-pointer">
+                  <option value="before">Before</option>
+                  <option value="after" selected>After</option>
+                </select>
+                <label for="form-insert-target-page" class="font-semibold text-slate-600 uppercase font-mono tracking-wider whitespace-nowrap">Page No. *</label>
+                <input type="text" inputmode="numeric" pattern="[0-9]*" id="form-insert-target-page" value="1" class="w-24 bg-slate-50 border border-slate-200 focus:border-blue-500 focus:outline-none rounded px-3 py-2 text-slate-800 font-mono shadow-inner text-center" placeholder="1" required />
+              </div>
+              <p id="insert-target-page-hint" class="text-[10px] text-slate-450 mt-1"></p>
+            </div>
+
+            <div id="insert-pages-preview" class="text-[11px] text-blue-700 bg-blue-50 border border-blue-200/70 rounded-lg px-3 py-2.5 leading-relaxed">
+              <!-- Preview text populated dynamically -->
+            </div>
+          </div>
+
+          <div class="px-5 py-3.5 bg-slate-50 border-t border-slate-200 flex items-center gap-2 flex-shrink-0 text-xs">
+            <button type="button" id="btn-cancel-insert-pages" class="flex-1 px-4 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-750 font-semibold rounded-lg text-xs leading-normal transition-colors cursor-pointer text-center">
+              Cancel
+            </button>
+            <button type="submit" id="btn-submit-insert-pages" class="flex-1 px-4 py-2.5 bg-blue-600 hover:bg-blue-700 text-white font-semibold rounded-lg text-xs leading-normal transition-colors cursor-pointer text-center shadow shadow-blue-600/10">
+              Insert Pages
             </button>
           </div>
         </form>

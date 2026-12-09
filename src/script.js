@@ -1671,8 +1671,251 @@ function addNewBroadSheetPage() {
   state.pages.push(newPage);
   recalculatePageNumbers();
   commitHistory();
+  saveLayoutsToLocalStorageSilently();
   renderAllLayouts();
   showToast(`New page ${newPage.pageNumber} added successfully`, "success");
+}
+
+function updateInsertPagesPreview() {
+  const countInput = document.getElementById('form-insert-page-count');
+  const placementSelect = document.getElementById('form-insert-placement');
+  const targetInput = document.getElementById('form-insert-target-page');
+  const previewEl = document.getElementById('insert-pages-preview');
+  if (!previewEl) return;
+
+  const rawCountStr = countInput && countInput instanceof HTMLInputElement ? countInput.value.trim() : '1';
+  const rawCount = /^\d+$/.test(rawCountStr) ? parseInt(rawCountStr, 10) : 1;
+  const count = rawCount < 1 ? 1 : Math.min(rawCount, 50);
+  const pageWord = count === 1 ? 'page' : 'pages';
+
+  if (state.pages.length === 0) {
+    previewEl.textContent = `Will insert ${count} new Broad Sheet ${pageWord} (329 × 525 mm) starting at Page 1.`;
+    return;
+  }
+
+  const placement = placementSelect && placementSelect instanceof HTMLSelectElement ? placementSelect.value : 'after';
+  const targetStr = targetInput && targetInput instanceof HTMLInputElement ? targetInput.value.trim() : '';
+  const targetNum = /^\d+$/.test(targetStr) ? parseInt(targetStr, 10) : NaN;
+  const maxPageNum = Math.max(...state.pages.map(p => p.pageNumber));
+  const placementLabel = placement === 'before' ? 'before' : 'after';
+
+  if (isNaN(targetNum) || !state.pages.some(p => p.pageNumber === targetNum)) {
+    previewEl.textContent = `Enter a valid page number between 1 and ${maxPageNum}.`;
+    return;
+  }
+
+  previewEl.textContent = `Will insert ${count} new Broad Sheet ${pageWord} (329 × 525 mm) ${placementLabel} Page ${targetNum} and automatically update page numbers.`;
+}
+
+function openInsertPagesModal() {
+  const modal = document.getElementById('insert-pages-modal');
+  const dialogBox = document.getElementById('insert-pages-dialog-box');
+  const formBody = document.getElementById('insert-pages-form-body');
+  const countInput = document.getElementById('form-insert-page-count');
+  const placementSelect = document.getElementById('form-insert-placement');
+  const targetGroup = document.getElementById('insert-target-page-group');
+  const targetInput = document.getElementById('form-insert-target-page');
+  const targetHint = document.getElementById('insert-target-page-hint');
+  if (!modal) return;
+
+  if (dialogBox) {
+    dialogBox.style.position = '';
+    dialogBox.style.left = '';
+    dialogBox.style.top = '';
+    dialogBox.style.width = '';
+    dialogBox.style.margin = '';
+  }
+
+  if (countInput && countInput instanceof HTMLInputElement) countInput.value = '1';
+  if (placementSelect && placementSelect instanceof HTMLSelectElement) placementSelect.value = 'after';
+
+  if (targetInput && targetInput instanceof HTMLInputElement) {
+    if (state.pages.length === 0) {
+      if (targetGroup) targetGroup.classList.add('hidden');
+      targetInput.required = false;
+      targetInput.value = '1';
+    } else {
+      if (targetGroup) targetGroup.classList.remove('hidden');
+      targetInput.required = true;
+      const minPageNum = Math.min(...state.pages.map(p => p.pageNumber));
+      const maxPageNum = Math.max(...state.pages.map(p => p.pageNumber));
+      targetInput.value = String(minPageNum);
+      if (targetHint) {
+        targetHint.textContent = `Available page numbers: ${minPageNum} to ${maxPageNum}.`;
+      }
+    }
+  }
+
+  updateInsertPagesPreview();
+  modal.classList.remove('hidden');
+  if (formBody) formBody.scrollTop = 0;
+  if (countInput && countInput instanceof HTMLInputElement) {
+    countInput.focus();
+    countInput.select();
+  }
+}
+
+function closeInsertPagesModal() {
+  const modal = document.getElementById('insert-pages-modal');
+  if (modal) modal.classList.add('hidden');
+}
+
+function handleInsertPagesSubmit(e) {
+  e.preventDefault();
+  const countInput = document.getElementById('form-insert-page-count');
+  const placementSelect = document.getElementById('form-insert-placement');
+  const targetInput = document.getElementById('form-insert-target-page');
+
+  const countStr = countInput && countInput instanceof HTMLInputElement ? countInput.value.trim() : '';
+  const count = /^\d+$/.test(countStr) ? parseInt(countStr, 10) : NaN;
+  if (isNaN(count) || count < 1 || count > 50) {
+    showToast("Please enter a valid number of pages between 1 and 50.", "error");
+    return;
+  }
+
+  const placement = placementSelect && placementSelect instanceof HTMLSelectElement ? placementSelect.value : 'after';
+  const baseTime = Date.now();
+  const newPages = [];
+
+  for (let i = 0; i < count; i++) {
+    newPages.push({
+      id: `page-${baseTime}-${i}-${Math.random().toString(36).substring(2, 6)}`,
+      pageNumber: 1,
+      width: 329,
+      height: 525,
+      comments: "",
+      ads: []
+    });
+  }
+
+  let toastDetail = '';
+  if (state.pages.length === 0) {
+    state.pages.push(...newPages);
+    toastDetail = `Inserted ${count} ${count === 1 ? 'page' : 'pages'} successfully`;
+  } else {
+    const targetStr = targetInput && targetInput instanceof HTMLInputElement ? targetInput.value.trim() : '';
+    const targetPageNum = /^\d+$/.test(targetStr) ? parseInt(targetStr, 10) : NaN;
+    const targetIndex = state.pages.findIndex(p => p.pageNumber === targetPageNum);
+    if (isNaN(targetPageNum) || targetIndex === -1) {
+      const maxPageNum = Math.max(...state.pages.map(p => p.pageNumber));
+      showToast(`Page ${isNaN(targetPageNum) ? '' : targetPageNum} not found. Enter a page number between 1 and ${maxPageNum}.`, "error");
+      return;
+    }
+    const insertIndex = placement === 'before' ? targetIndex : targetIndex + 1;
+    state.pages.splice(insertIndex, 0, ...newPages);
+    toastDetail = `Inserted ${count} ${count === 1 ? 'page' : 'pages'} ${placement} Page ${targetPageNum}`;
+  }
+
+  recalculatePageNumbers();
+  commitHistory();
+  saveLayoutsToLocalStorageSilently();
+  closeInsertPagesModal();
+  renderAllLayouts();
+  showToast(toastDetail, "success");
+}
+
+function setupDraggableInsertPagesModal() {
+  const modal = document.getElementById('insert-pages-modal');
+  const dialogBox = document.getElementById('insert-pages-dialog-box');
+  if (!modal || !dialogBox) return;
+
+  let boxDrag = null;
+
+  function beginBoxDrag(clientX, clientY, fromHeader) {
+    const rect = dialogBox.getBoundingClientRect();
+    boxDrag = {
+      active: fromHeader,
+      startX: clientX,
+      startY: clientY,
+      offsetX: clientX - rect.left,
+      offsetY: clientY - rect.top,
+      width: rect.width,
+      height: rect.height
+    };
+
+    if (fromHeader) {
+      activateBoxPosition(rect);
+    }
+  }
+
+  function activateBoxPosition(rect) {
+    dialogBox.style.position = 'fixed';
+    dialogBox.style.left = `${rect.left}px`;
+    dialogBox.style.top = `${rect.top}px`;
+    dialogBox.style.width = `${rect.width}px`;
+    dialogBox.style.margin = '0';
+    document.body.classList.add('select-none', 'cursor-move');
+  }
+
+  function moveBoxDrag(clientX, clientY) {
+    if (!boxDrag) return;
+    if (!boxDrag.active) {
+      if (Math.hypot(clientX - boxDrag.startX, clientY - boxDrag.startY) < 4) {
+        return;
+      }
+      boxDrag.active = true;
+      const rect = dialogBox.getBoundingClientRect();
+      boxDrag.offsetX = boxDrag.startX - rect.left;
+      boxDrag.offsetY = boxDrag.startY - rect.top;
+      boxDrag.width = rect.width;
+      boxDrag.height = rect.height;
+      activateBoxPosition(rect);
+    }
+
+    const maxLeft = Math.max(0, window.innerWidth - boxDrag.width);
+    const maxTop = Math.max(0, window.innerHeight - boxDrag.height);
+    const nextLeft = Math.min(Math.max(0, clientX - boxDrag.offsetX), maxLeft);
+    const nextTop = Math.min(Math.max(0, clientY - boxDrag.offsetY), maxTop);
+
+    dialogBox.style.left = `${nextLeft}px`;
+    dialogBox.style.top = `${nextTop}px`;
+  }
+
+  function endBoxDrag() {
+    if (!boxDrag) return;
+    boxDrag = null;
+    document.body.classList.remove('select-none', 'cursor-move');
+  }
+
+  dialogBox.addEventListener('mousedown', (e) => {
+    if (e.button !== 0) return;
+    const targetEl = e.target;
+    if (!targetEl || !(targetEl instanceof Element)) return;
+    if (targetEl.closest('input, select, textarea, button, a')) return;
+
+    const fromHeader = Boolean(targetEl.closest('#insert-pages-drag-header'));
+    if (fromHeader) e.preventDefault();
+    beginBoxDrag(e.clientX, e.clientY, fromHeader);
+  });
+
+  window.addEventListener('mousemove', (e) => {
+    if (!boxDrag) return;
+    moveBoxDrag(e.clientX, e.clientY);
+  });
+
+  window.addEventListener('mouseup', endBoxDrag);
+
+  dialogBox.addEventListener('touchstart', (e) => {
+    if (e.touches.length !== 1) return;
+    const targetEl = e.target;
+    if (!targetEl || !(targetEl instanceof Element)) return;
+    if (targetEl.closest('input, select, textarea, button, a')) return;
+    if (!targetEl.closest('#insert-pages-drag-header')) return;
+
+    const touch = e.touches[0];
+    e.preventDefault();
+    beginBoxDrag(touch.clientX, touch.clientY, true);
+  }, { passive: false });
+
+  window.addEventListener('touchmove', (e) => {
+    if (!boxDrag || !boxDrag.active || e.touches.length !== 1) return;
+    e.preventDefault();
+    const touch = e.touches[0];
+    moveBoxDrag(touch.clientX, touch.clientY);
+  }, { passive: false });
+
+  window.addEventListener('touchend', endBoxDrag);
+  window.addEventListener('touchcancel', endBoxDrag);
 }
 
 // Duplicate a page (and clone all ads inside)
@@ -3600,9 +3843,29 @@ function setupContextHandlers() {
 // =========================================================================
 
 function setupEventListeners() {
-  // Add broad sheet page buttons
+  // Add & Insert broad sheet page buttons
   const btnAddPage = document.getElementById('btn-add-page');
   if (btnAddPage) btnAddPage.addEventListener('click', addNewBroadSheetPage);
+
+  const btnInsertPages = document.getElementById('btn-insert-pages');
+  if (btnInsertPages) btnInsertPages.addEventListener('click', openInsertPagesModal);
+
+  const btnCloseInsertPages = document.getElementById('btn-close-insert-pages');
+  const btnCancelInsertPages = document.getElementById('btn-cancel-insert-pages');
+  if (btnCloseInsertPages) btnCloseInsertPages.addEventListener('click', closeInsertPagesModal);
+  if (btnCancelInsertPages) btnCancelInsertPages.addEventListener('click', closeInsertPagesModal);
+
+  const insertPagesForm = document.getElementById('insert-pages-form');
+  if (insertPagesForm) insertPagesForm.addEventListener('submit', handleInsertPagesSubmit);
+
+  setupDraggableInsertPagesModal();
+
+  const insertCountInput = document.getElementById('form-insert-page-count');
+  const insertPlacementSelect = document.getElementById('form-insert-placement');
+  const insertTargetInput = document.getElementById('form-insert-target-page');
+  if (insertCountInput) insertCountInput.addEventListener('input', updateInsertPagesPreview);
+  if (insertPlacementSelect) insertPlacementSelect.addEventListener('change', updateInsertPagesPreview);
+  if (insertTargetInput) insertTargetInput.addEventListener('input', updateInsertPagesPreview);
 
   const btnEmptyAddPage = document.getElementById('btn-empty-add-page');
   if (btnEmptyAddPage) btnEmptyAddPage.addEventListener('click', addNewBroadSheetPage);
@@ -3643,6 +3906,7 @@ function setupEventListeners() {
     } else if (e.key === 'Escape' || e.key === 'Esc') {
       const generalDialog = document.getElementById('general-dialog-modal');
       const confirmModal = document.getElementById('confirm-modal');
+      const insertPagesModal = document.getElementById('insert-pages-modal');
       const pageSettingsModal = document.getElementById('page-settings-modal');
       const adFormModal = document.getElementById('ad-form-modal');
       const contextMenu = document.getElementById('context-menu');
@@ -3660,6 +3924,9 @@ function setupEventListeners() {
           e.preventDefault();
           cancelBtn.click();
         }
+      } else if (insertPagesModal && !insertPagesModal.classList.contains('hidden')) {
+        e.preventDefault();
+        closeInsertPagesModal();
       } else if (pageSettingsModal && !pageSettingsModal.classList.contains('hidden')) {
         e.preventDefault();
         closePageSettings();
